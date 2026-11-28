@@ -5,11 +5,12 @@ via a pinned git dependency. One consumer-facing crate, module per pattern;
 an internal `patterns-macros` proc-macro crate provides the `#[derive(Extractable)]`
 and `#[derive(SystemOne)]` derives (consumers still depend on `patterns` alone).
 
-Modules (feature-gated; `default = ["llm_cli", "embed", "embed_api", "language", "systemone"]`):
-- `llm_cli` (feature `llm_cli`) — structured extraction from text via a local
-  LLM CLI, with one-repair-retry semantics, via `SharedLlm`: a cloneable
-  handle with a process-wide concurrency cap. The domain is one annotated
-  struct (`#[derive(Extractable)]` + `#[extract(template = "…", healthcheck = "…", healthcheck_context = "…")]`);
+Modules (feature-gated; `default = ["llm", "embed", "embed_api", "language", "systemone"]`):
+- `llm` (feature `llm`) — structured extraction from text via any
+  OpenAI-compatible chat endpoint (`/chat/completions`), with one-repair-retry
+  semantics, via `ChatLlm`: a cloneable handle holding the endpoint, model,
+  credentials and a shared concurrency cap. The domain is one annotated struct
+  (`#[derive(Extractable)]` + `#[extract(template = "…", healthcheck = "…", healthcheck_context = "…")]`);
   template files stay in consumers.
 - `embed` (feature `embed`) — text embeddings via fastembed (ONNX, CPU,
   in-process) for any pinned, content-verified `EmbeddingSpec`. Thread count at load;
@@ -322,29 +323,33 @@ Languages verified in tests (correctly NOT detected as English): Polish,
 Spanish, French, German, Italian, Dutch, Swedish, Russian, Japanese, Korean,
 Hindi, Thai, Arabic, Hebrew, Turkish, Zulu.
 
-## `llm_cli` usage
+## `llm` usage
 
-Shell out to any local LLM CLI that takes the rendered prompt as its **last
-argument** and prints JSON to stdout (markdown `json` code fences stripped). Entry point is
-`SharedLlm`: a cloneable handle holding the command string plus a process-wide
-concurrency cap (`Arc<Semaphore>` — `Clone` + `Send` + `Sync`, no locks). The
-cap only works if all callers share one handle. Limits are app policy, passed
-at construction (env var reading stays in the consumer):
+Structured extraction over HTTP: any OpenAI-compatible endpoint
+(`POST {base_url}/chat/completions`) taking the rendered prompt and returning
+JSON. Entry point is `ChatLlm`: a cloneable handle holding base URL, API key,
+model and a concurrency cap (`Arc<Semaphore>` — `Clone` + `Send` + `Sync`, no
+locks). The cap only works if all callers share one handle. Limits are app
+policy, passed at construction (env var reading stays in the consumer):
 
 ```rust
 use patterns::limits::ConcurrencyLimits;
+use patterns::llm::{ChatLlm, ResponseFormat};
 
-let llm = SharedLlm::new(
-    "pi",
-    [
-        "--print", "--no-session", "--no-tools", "--no-extensions",
-        "--mode", "text", "--thinking", "off",
-        "--model", "deepseek/deepseek-v4-flash",
-    ],
-    ConcurrencyLimits::default(),   // max_concurrent_calls + call_timeout
+let llm = ChatLlm::new(
+    "https://api.deepseek.com/v1",         // base_url (behaviour-specific part included)
+    "sk-...",                              // api_key — consumer reads the env
+    "deepseek-v4-flash",                   // model id
+    ConcurrencyLimits::default(),          // max_concurrent_calls + call_timeout
 )
-.with_max_text_len(4000);           // llm-local, defaults to 4000
+.with_max_text_len(4000)                   // prompt text cap, defaults to 4000
+.with_max_tokens(1024)                     // optional answer cap
+.with_response_format(ResponseFormat::JsonObject);   // default PromptOnly
 ```
+
+Transient failures retry per `RetryPolicy::default()` (3 attempts, 250ms→2s);
+override with `.with_retry_policy(..)`. A parse failure retries **once** with a
+repair prompt before erroring.
 
 The consumer defines the domain in one annotated struct: `#[derive(JsonSchema)]`
 + `#[schemars(description)]` for the output shape and per-field guidance, plus
@@ -433,7 +438,7 @@ trigger the repair retry below. You never touch untyped JSON yourself.
 
 ## Healthcheck as a batch gate
 
-`SharedLlm::verify::<T>()` runs the **whole pipeline** (prompt → subprocess →
+`ChatLlm::verify::<T>()` runs the **whole pipeline** (prompt → HTTP call →
 parse) on `T::healthcheck_text()` — a fixture with a known-correct answer —
 and asserts `T::verify()` on the result. It validates the *system*, not the
 data: prompt wording regressions, model swaps/fallbacks, JSON-mode breakage,
@@ -469,14 +474,14 @@ process-wide concurrency cap and a per-call timeout. Transient failures
 The caller supplies base URL/API key/model — the client
 never reads the environment.
 
-Same shape as `llm_cli`: the consumer owns the domain, the questions and the
+Same shape as `llm`: the consumer owns the domain, the questions and the
 validation. The difference is the transport — instead of a prompt template and
 a CLI, SystemOne takes a `state` plus a typed question set and returns one
 answer per question id.
 
 `#[derive(SystemOne)]` makes the annotated struct the source of truth — the
 same role `#[derive(JsonSchema)]` + `#[schemars(description)]` play for
-`llm_cli`. Field attributes declare each question; `#[systemone(template =
+`llm`. Field attributes declare each question; `#[systemone(template =
 "...")]` binds the input template (askama, `{{ text }}` + `{{ prompt_context }}`
 only); the derive emits `questions()` + `render_state`, so the questions and
 the template cannot drift apart. `#[systemone(healthcheck = "...",
@@ -563,7 +568,7 @@ included in the error context.
 
 ### Healthcheck as a batch gate
 
-Same pattern as `SharedLlm::verify::<T>()`. The `healthcheck = "..."`
+Same pattern as `ChatLlm::verify::<T>()`. The `healthcheck = "..."`
 container attribute generates the `Evaluatable` impl; you write only the
 semantic `verify` as an inherent method (picked up by name). The gate renders
 the fixture through the **real** template and reuses the **real** questions —

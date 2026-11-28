@@ -5,37 +5,14 @@ via a pinned git dependency. One consumer-facing crate, module per pattern;
 an internal `patterns-macros` proc-macro crate provides the `#[derive(Extractable)]`
 and `#[derive(SystemOne)]` derives (consumers still depend on `patterns` alone).
 
-Modules (feature-gated; `default = ["llm", "embed", "embed_api", "language", "systemone"]`):
-- `llm` (feature `llm`) — structured extraction from text via any
-  OpenAI-compatible chat endpoint (`/chat/completions`), with one-repair-retry
-  semantics, via `ChatLlm`: a cloneable handle holding the endpoint, model,
-  credentials and a shared concurrency cap. The domain is one annotated struct
-  (`#[derive(Extractable)]` + `#[extract(template = "…", healthcheck = "…", healthcheck_context = "…")]`);
-  template files stay in consumers.
-- `embed` (feature `embed`) — text embeddings via fastembed (ONNX, CPU,
-  in-process) for any pinned, content-verified `EmbeddingSpec`. Thread count at load;
-  a model's query/document prefixes travel with its spec, and the query/document
-  methods apply them automatically. Also a cross-encoder `Reranker` (same pinned
-  fetch) that scores `(query, doc)` pairs for second-stage reranking.
-- `language` (feature `language`) — English text detection via lingua.
-  Process-wide singleton detector (`OnceLock<Arc<...>>` — memory optimization:
-  preloaded language models load exactly once, shared by all instances; no
-  locks since the detector is immutable after build), `detect(&str)` off the
-  blocking pool.
-- `systemone` (feature `systemone`) — bounded HTTP client for the TypeSafe
-  SystemOne (Jev) protocol (`POST {base_url}/v1/systemone`), via
-  `SharedSystemOne`: a cloneable handle with a process-wide concurrency cap, a
-  per-call timeout and a configurable `RetryPolicy` (default 3 attempts,
-  250ms→2s) for transient failures. Base URL/API key/model come from the caller
-  (never read from env); backends differ only by base URL. Questions are
-  independent; `#[derive(SystemOne)]` generates the typed question set and
-  the batch-gate `Evaluatable` impl.
-- `embed_api` (feature `embed_api`) — bounded HTTP client for any
-  OpenAI-compatible `/embeddings` endpoint (DeepInfra, OpenAI, Together,
-  SiliconFlow), via `EmbeddingApi`: a cloneable handle with a process-wide
-  concurrency cap, batching and retry. Base URL/API key/model/dims come from
-  the caller (never read from env).
-- `lance_store` — reserved.
+Modules (feature-gated; `default = ["llm", "embed", "embed_api", "language", "systemone"]`) — details in the linked sections:
+
+- [`llm`](#llm-usage) — structured extraction via any OpenAI-compatible chat endpoint (`ChatLlm`)
+- [`embed`](#embed-usage) — in-process fastembed embeddings (ONNX/CPU) + cross-encoder `Reranker`
+- [`embed_api`](#embed_api-usage) — OpenAI-compatible `/embeddings` client (`EmbeddingApi`)
+- [`language`](#language-usage) — English detection via lingua
+- [`systemone`](#systemone-usage) — bounded client for the SystemOne (Jev) protocol (`SharedSystemOne`)
+- `lance_store` — reserved
 
 Usage (consumers pin exactly what they use — don't rely on defaults):
 

@@ -128,9 +128,11 @@ Design:
   https://emschwartz.me/binary-vector-embeddings-are-so-cool/ (binary vectors:
   32× smaller, ~25× faster lookups, ~96% of float retrieval quality)
 - inference runs on the blocking pool (`spawn_blocking`); the mutex is never
-  held across `.await`. One handle serializes its callers — for
-  latency-sensitive serving alongside bulk embedding, load **two instances**
-  (query + bulk). That's capacity policy, so it stays a consumer decision
+  held across `.await`. Same concurrency model as `Reranker`: one inference per
+  handle (`fastembed` takes `&mut self`), `intra_threads` per session, and
+  parallelism from instances — for latency-sensitive serving alongside bulk
+  embedding, load **two instances** (query + bulk). That's capacity policy, so
+  it stays a consumer decision
 - `Embedder::fake(dim)` returns deterministic hash vectors for tests of
   embedding-adjacent logic (stores, ranking) without a model download
 - **quantization** is `{None, Dynamic}` only. `Dynamic` means the artifact quantizes activations
@@ -178,8 +180,39 @@ Design:
   `bge-reranker-*`, `jina-reranker-*`, `mxbai-rerank-*`, `gte-reranker-*`, or a fine-tune.
 - **same fetch/verify as the embedder** (`hub::fetch`, keyed on `HubSpec`): revision pinned, bytes
   verified against the hub's own content hashes, never a fallback.
-- **`rerank` is blocking** (ONNX runs under a shared lock, not concurrently safe): call from
-  `spawn_blocking`. One handle serializes its callers.
+- **`rerank` offloads internally** — `spawn_blocking` around the ONNX run, so callers just `.await`.
+  A handle runs **one inference at a time** (`fastembed`/`ort` take `&mut self`); `intra_threads`
+  sets how many cores that single inference uses. Concurrent calls to the same handle only queue on
+  its mutex — parallelism comes from handles, not tasks. Same model as `Embedder`.
+
+  **One handle, 4 threads — inferences run one after another:**
+
+  ```rust
+  let reranker = Reranker::load(
+      LoadOptions::new(spec).with_intra_threads(4),   // 4 cores per inference
+      &cache,
+  )
+  .await?;
+
+  for label in &company.labels {
+      let hits = reranker.rerank(label, &docs, None).await?;   // sequential, one at a time
+  }
+  ```
+
+  **Two handles, 2 threads each — two inferences at once:**
+
+  ```rust
+  let serving = Reranker::load(LoadOptions::new(spec.clone()).with_intra_threads(2), &cache).await?;
+  let backfill = Reranker::load(LoadOptions::new(spec).with_intra_threads(2), &cache).await?;
+
+  tokio::try_join!(
+      async { serving.rerank(&query, &docs, None).await },
+      async { backfill.rerank(&query, &bulk_docs, None).await },
+  )?;
+  ```
+
+  Each handle is a full ONNX session (own arena): keep `intra_threads × handles ≈ cores`, and
+  remember two handles ≈ two model copies in memory.
 - **the score is raw** — a logit for `bge-reranker`, bounded for `jina` — *not* a calibrated
   probability. Bar it relative to the best (`score >= alpha * max`), or calibrate before using an
   absolute threshold.

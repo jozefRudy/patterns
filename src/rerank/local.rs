@@ -12,17 +12,10 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result};
 use fastembed::{RerankInitOptionsUserDefined, TextRerank, UserDefinedRerankingModel};
 
-use super::LoadOptions;
-use super::hub;
-use super::spec::HubSpec;
-
-/// One `(query, doc)` relevance score. `index` refers to the input slice order;
-/// results are sorted by score, descending.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RerankHit {
-    pub index: usize,
-    pub score: f32,
-}
+use super::RerankHit;
+use crate::embed::{
+    LoadOptions, cpu_execution_provider, hub, register_cpu_arena, spec::HubSpec, use_env_allocators,
+};
 
 /// Reranker handle. `Reranker::load` runs real ONNX inference;
 /// `Reranker::fake` returns caller-supplied scores for tests.
@@ -60,10 +53,10 @@ impl Reranker {
             let model = UserDefinedRerankingModel::new(artifact.onnx, artifact.tokenizer_files);
 
             let mut init = RerankInitOptionsUserDefined::new()
-                .with_execution_providers(vec![super::cpu_execution_provider()])
+                .with_execution_providers(vec![cpu_execution_provider()])
                 .with_max_length(artifact.max_length);
-            super::register_cpu_arena()?;
-            super::use_env_allocators(&mut init.session_config);
+            register_cpu_arena()?;
+            use_env_allocators(&mut init.session_config);
             if let Some(threads) = intra_threads {
                 init = init.with_intra_threads(threads);
             }

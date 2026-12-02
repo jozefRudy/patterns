@@ -27,15 +27,15 @@ use crate::embed::spec::HubSpec;
 const POOLING_FILE: &str = "1_Pooling/config.json";
 
 /// Everything `TextEmbedding::try_new_from_user_defined` and the load-time guards need.
-pub(super) struct Artifact {
-    pub(super) onnx: Vec<u8>,
-    pub(super) tokenizer_files: TokenizerFiles,
-    pub(super) pooling_meta: Option<PoolingMeta>,
-    pub(super) matryoshka_dims: Option<Vec<usize>>,
+pub struct Artifact {
+    pub onnx: Vec<u8>,
+    pub tokenizer_files: TokenizerFiles,
+    pub pooling_meta: Option<PoolingMeta>,
+    pub matryoshka_dims: Option<Vec<usize>>,
     /// Trained token window: tokenizer `model_max_length` clamped by the model's `max_position_embeddings`.
-    pub(super) max_length: usize,
+    pub max_length: usize,
     /// sha256 over every verified file (`path\0hash\n`), independent of the hub's hash scheme.
-    pub(super) content_hash: String,
+    pub content_hash: String,
 }
 
 /// Expected content hash for one file in a repo tree.
@@ -43,7 +43,7 @@ pub(super) struct Artifact {
 /// LFS files carry a sha256; git-tracked files (configs, tokenizer, vocab) have no LFS entry but
 /// do have a git blob id — so every file is verifiable, not just the large ones.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum TreeHash {
+pub enum TreeHash {
     /// `lfs.sha256`: sha256 of the file's content.
     Sha256(String),
     /// `blobId`: sha1 of the git blob (`sha1("blob {len}\0" + content)`).
@@ -51,7 +51,7 @@ pub(super) enum TreeHash {
 }
 
 /// Hub seam, injectable so tests run without network.
-pub(super) trait HubClient {
+pub trait HubClient {
     /// `path -> content hash` for the repo at that revision.
     fn tree(&self, repo: &str, revision: &str) -> Result<BTreeMap<String, TreeHash>>;
 
@@ -60,14 +60,14 @@ pub(super) trait HubClient {
 }
 
 /// Real client: hf-hub with a persistent cache dir.
-pub(super) struct HubFiles {
+pub struct HubFiles {
     api: Api,
     /// Where per-revision file listings are cached; see [`write_tree_cache`].
     tree_cache_dir: PathBuf,
 }
 
 impl HubFiles {
-    pub(super) fn new(cache_dir: PathBuf, show_download_progress: bool) -> Result<Self> {
+    pub fn new(cache_dir: PathBuf, show_download_progress: bool) -> Result<Self> {
         let tree_cache_dir = cache_dir.join("hub-trees");
         let api = ApiBuilder::new()
             .with_cache_dir(cache_dir)
@@ -192,7 +192,7 @@ struct LfsEntry {
 /// A missing required file, a content-hash mismatch against the hub's own listing, or unparseable
 /// `config.json` / `tokenizer_config.json` / `1_Pooling/config.json`. Never falls back to another
 /// model: rows are keyed by the identity of what was actually loaded.
-pub(super) fn fetch<C: HubClient>(client: &C, spec: &HubSpec) -> Result<Artifact> {
+pub fn fetch<C: HubClient>(client: &C, spec: &HubSpec) -> Result<Artifact> {
     let tree = client.tree(spec.repo(), spec.revision())?;
     ensure!(
         !tree.is_empty(),

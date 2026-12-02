@@ -996,7 +996,7 @@ mod tests {
 
     /// Client for the live integration test: only the API key comes from the env.
     fn live_client(dims: Option<usize>) -> EmbeddingApi {
-        let api_key = std::env::var("EMBED_API_KEY").expect("EMBED_API_KEY set");
+        let api_key = std::env::var("DEEPINFRA_API_KEY").expect("DEEPINFRA_API_KEY set");
         let api = EmbeddingApi::new(
             "https://api.deepinfra.com/v1/openai",
             api_key,
@@ -1011,7 +1011,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "live: requires EMBED_API_KEY"]
+    #[ignore = "live: requires DEEPINFRA_API_KEY"]
     async fn live_qwen_round_trip() {
         // MRL: native output exceeds the requested truncation; truncated == 128.
         let native = live_client(None)

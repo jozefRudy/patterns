@@ -37,7 +37,7 @@ const CPU_PROVIDER: &std::ffi::CStr = c"CPUExecutionProvider";
 /// Stock ORT grows regions by powers of two and keeps the overshoot for the session's life, so a
 /// bounded `batch_size` still balloons without this config. The registration is process-global
 /// because ORT refuses a second allocator for the same memory info.
-fn register_cpu_arena() -> Result<()> {
+pub(crate) fn register_cpu_arena() -> Result<()> {
     static REGISTERED: OnceLock<std::result::Result<(), String>> = OnceLock::new();
     match REGISTERED.get_or_init(|| register_cpu_arena_raw().map_err(|err| err.to_string())) {
         Ok(()) => Ok(()),
@@ -87,13 +87,11 @@ pub use crate::chunk::{ChunkOptions, EmbeddedChunk, TextChunk};
 use crate::chunk::{SPECIAL_TOKEN_HEADROOM, TokenSpan, chunk_spans, fake_token_spans};
 pub use crate::prefixes::Prefixes;
 
-mod hub;
+pub(crate) mod hub;
 mod identity;
-mod rerank;
 pub mod spec;
 
 pub use identity::{ModelIdentity, MrlSource};
-pub use rerank::{RerankHit, Reranker};
 pub use spec::{EmbeddingSpec, HubSpec, Pooling, Quantization, TruncatedDims};
 
 /// Pooling flags parsed from the artifact repo's `1_Pooling/config.json`; `None` means the repo
@@ -104,7 +102,7 @@ pub use spec::{EmbeddingSpec, HubSpec, Pooling, Quantization, TruncatedDims};
     clippy::struct_excessive_bools,
     reason = "mirrors the 1_Pooling/config.json flag set verbatim"
 )]
-struct PoolingMeta {
+pub(crate) struct PoolingMeta {
     cls: bool,
     mean: bool,
     max: bool,
@@ -115,8 +113,8 @@ struct PoolingMeta {
     include_prompt: Option<bool>,
 }
 
-/// Load-time configuration for [`Embedder`] (`S = EmbeddingSpec`) and [`Reranker`]
-/// (`S = HubSpec`).
+/// Load-time configuration for [`Embedder`] (`S = EmbeddingSpec`) and
+/// [`Reranker`](crate::rerank::Reranker) (`S = HubSpec`).
 #[derive(Clone, Debug)]
 pub struct LoadOptions<S> {
     /// Which artifact to load.

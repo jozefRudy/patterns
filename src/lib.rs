@@ -20,6 +20,9 @@ pub mod limits;
 #[cfg(feature = "llm")]
 pub mod llm;
 pub mod prefixes;
+pub mod rerank;
+#[cfg(feature = "rerank_api")]
+pub mod rerank_api;
 pub mod retry;
 #[cfg(feature = "systemone")]
 pub mod systemone;

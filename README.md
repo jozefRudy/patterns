@@ -5,11 +5,13 @@ via a pinned git dependency. One consumer-facing crate, module per pattern;
 an internal `patterns-macros` proc-macro crate provides the `#[derive(Extractable)]`
 and `#[derive(SystemOne)]` derives (consumers still depend on `patterns` alone).
 
-Modules (feature-gated; `default = ["llm", "embed", "embed_api", "language", "systemone"]`) — details in the linked sections:
+Modules (feature-gated; `default = ["llm", "embed", "embed_api", "language", "rerank_api", "systemone"]`) — details in the linked sections:
 
 - [`llm`](#llm-usage) — structured extraction via any OpenAI-compatible chat endpoint (`ChatLlm`)
-- [`embed`](#embed-usage) — in-process fastembed embeddings (ONNX/CPU) + cross-encoder `Reranker`
+- [`embed`](#embed-usage) — in-process fastembed embeddings (ONNX/CPU)
 - [`embed_api`](#embed_api-usage) — OpenAI-compatible `/embeddings` client (`EmbeddingApi`)
+- [`rerank`](#rerank-usage) — cross-encoder reranking: in-process ONNX (`Reranker`) and
+  remote `RerankApi`
 - [`language`](#language-usage) — English detection via lingua
 - [`systemone`](#systemone-usage) — bounded client for the SystemOne (Jev) protocol (`SharedSystemOne`)
 - `lance_store` — reserved
@@ -126,14 +128,21 @@ Design:
   in `id()`. Identical bytes over the same pins reuse the same `id`; anything that can reshape the
   token stream yields a new `id` — the signal to re-embed. Store `id()` beside each vector.
 
-### Reranker
+## `rerank` usage
+
+Cross-encoder reranking: stage 2 of hybrid search. Local ONNX ([`Reranker`](#reranker-local-onnx)) or
+remote over HTTP ([`RerankApi`](#rerankapi-remote)) — same `RerankHit { index, score }` result, same
+"raw score, threshold relatively" caveat.
+
+### `Reranker` (local ONNX)
 
 A cross-encoder: it scores a `(query, doc)` pair *together*, which neither BM25 nor a
 bi-encoder embedding can do. Use it as the second stage — rerank a candidate list before a
 final (more expensive) judge. Same pinned, content-verified fetch as the embedder.
 
 ```rust
-use patterns::embed::{HubSpec, LoadOptions, Reranker, RerankHit};
+use patterns::embed::{HubSpec, LoadOptions};
+use patterns::rerank::{RerankHit, Reranker};
 
 // a reranker is just its hub coordinates: repo + pinned commit + ONNX file.
 let spec = HubSpec::new(
@@ -195,6 +204,43 @@ Design:
   probability. Bar it relative to the best (`score >= alpha * max`), or calibrate before using an
   absolute threshold.
 - `Reranker::fake(|query, doc| score)` returns caller-supplied scores for tests, no download.
+
+### `RerankApi` (remote)
+
+The same stage over HTTP, for models too large to run in-process (Qwen3-Reranker 0.6B…8B on
+DeepInfra). DeepInfra-native schema: `POST {base_url}/inference/{model}` with
+`{"queries": [q], "documents": [...]}` → `{"scores": [...], "input_tokens": n}`. The caller owns
+the config (base URL, key, model) — nothing is read from the environment.
+
+```rust
+use patterns::limits::ConcurrencyLimits;
+use patterns::rerank_api::RerankApi;
+
+let api = RerankApi::new(
+    "https://api.deepinfra.com/v1",
+    api_key,
+    "Qwen/Qwen3-Reranker-0.6B",
+    ConcurrencyLimits::default(),   // concurrency cap + per-call timeout
+)?
+.with_max_batch_size(200);          // documents per request; default 200
+
+let outcome = api.rerank("rust async runtime", &documents).await?;
+// outcome.hits         -> Vec<RerankHit { index, score }>, sorted by score desc
+// outcome.input_tokens -> Some(billed tokens), summed over the batches
+```
+
+Notes:
+- **batching is by document count, not text chunking** — `docs.chunks(max_batch_size)`, one request
+  per slice, sequential, indices offset back into the caller's slice. A document is never split.
+- **honours the provider's per-input cap** — `MAX_DOCUMENT_CHARS = 131 072`. A longer document is
+  refused before any request is sent (`exceeds the provider limit`); pasted straight at the API the
+  same input answers `HTTP 422` with the same number.
+- **the bill comes back** — `input_tokens` is what the provider charges (measured: a 129 600-char
+  document → 24 157 tokens, `$0.00024`). That count, not a char estimate, is the cost signal.
+- **retries** cover 429/5xx/timeouts; other 4xx fail fast. One handle, one semaphore: clones share
+  the concurrency cap, so pass one handle around.
+- Only the DeepInfra-native schema is supported (model in the path, `queries`/`scores`); the
+  Jina/Cohere/Voyage shape (`{model, query, documents}` → `results[]`) is out of scope.
 
 
 ## `embed_api` usage

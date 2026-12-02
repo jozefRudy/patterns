@@ -26,7 +26,7 @@ sha1 = { version = "0.11", optional = true }
 ort = { version = "=2.0.0-rc.13", optional = true, default-features = false }
 
 [features]
-default = ["llm", "embed", "embed_api", "language", "systemone"]
+default = ["llm", "embed", "embed_api", "language", "rerank_api", "systemone"]
 templating = ["dep:askama"]
 derives = ["dep:patterns-macros"]
 llm = ["templating", "derives", "dep:schemars", "dep:reqwest"]
@@ -42,6 +42,7 @@ embed = [
 ]
 embed_api = ["dep:reqwest", "dep:tokenizers", "tokenizers/fancy-regex", "dep:hf-hub", "hf-hub/ureq", "hf-hub/native-tls"]
 language = ["dep:lingua"]
+rerank_api = ["dep:reqwest"]
 systemone = ["templating", "derives", "dep:reqwest"]
 
 [build-dependencies]

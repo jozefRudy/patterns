@@ -83,6 +83,9 @@ impl Transport for HttpTransport {
     }
 }
 
+/// Caller-supplied `score(query, doc)` for [`RerankApi::fake`].
+type FakeScorer = Arc<dyn Fn(&str, &str) -> f32 + Send + Sync>;
+
 /// Immutable per-handle configuration (everything except transport/permits).
 #[derive(Clone)]
 struct ApiConfig {
@@ -100,7 +103,16 @@ pub struct RerankApi {
     config: ApiConfig,
     retry: RetryPolicy,
     permits: Arc<Semaphore>,
-    transport: Arc<dyn Transport>,
+    mode: Mode,
+}
+
+/// Where scores come from. Exactly one of the two, never both.
+#[derive(Clone)]
+enum Mode {
+    /// A live gateway.
+    Remote(Arc<dyn Transport>),
+    /// Caller-supplied scores, no request at all.
+    Fake(FakeScorer),
 }
 
 impl fmt::Debug for RerankApi {
@@ -112,6 +124,13 @@ impl fmt::Debug for RerankApi {
             .field("max_batch_size", &self.config.max_batch_size)
             .field("limits", &self.config.limits)
             .field("retry", &self.retry)
+            .field(
+                "mode",
+                &match self.mode {
+                    Mode::Remote(_) => "remote",
+                    Mode::Fake(_) => "fake",
+                },
+            )
             .finish_non_exhaustive()
     }
 }
@@ -164,6 +183,27 @@ impl RerankApi {
         self
     }
 
+    /// Deterministic fake reranker: `score(query, doc)`, no HTTP. Same seam as
+    /// [`Reranker::fake`](crate::rerank::Reranker::fake) for the local backend, so a
+    /// caller can test its pipeline against the real client type.
+    #[must_use]
+    pub fn fake(score: impl Fn(&str, &str) -> f32 + Send + Sync + 'static) -> Self {
+        Self {
+            permits: Arc::new(Semaphore::new(
+                ConcurrencyLimits::default().max_concurrent_calls,
+            )),
+            config: ApiConfig {
+                base_url: "fake://rerank".to_owned(),
+                api_key: String::new(),
+                model: "fake".to_owned(),
+                max_batch_size: DEFAULT_MAX_BATCH_SIZE,
+                limits: ConcurrencyLimits::default(),
+            },
+            retry: RetryPolicy::default(),
+            mode: Mode::Fake(Arc::new(score)),
+        }
+    }
+
     /// Test seam: build with an injected transport and explicit config.
     fn with_transport(transport: Arc<dyn Transport>, config: ApiConfig) -> Self {
         let permits = Arc::new(Semaphore::new(config.limits.max_concurrent_calls));
@@ -171,7 +211,7 @@ impl RerankApi {
             config,
             retry: RetryPolicy::default(),
             permits,
-            transport,
+            mode: Mode::Remote(transport),
         }
     }
 
@@ -229,6 +269,14 @@ impl RerankApi {
         query: &str,
         docs: &[String],
     ) -> Result<(Vec<f32>, Option<usize>)> {
+        let transport = match &self.mode {
+            Mode::Fake(score) => {
+                let scores = docs.iter().map(|doc| score(query, doc)).collect();
+                let billed: usize = docs.iter().map(String::len).sum();
+                return Ok((scores, Some(billed)));
+            }
+            Mode::Remote(transport) => Arc::clone(transport),
+        };
         let _permit = self
             .permits
             .acquire()
@@ -244,7 +292,7 @@ impl RerankApi {
             .retry
             .run("rerank", self.config.limits.call_timeout, {
                 move || {
-                    let transport = Arc::clone(&self.transport);
+                    let transport = Arc::clone(&transport);
                     let url = url.clone();
                     let body = body.clone();
                     async move { transport.post(&url, &self.config.api_key, &body).await }
@@ -369,6 +417,34 @@ mod tests {
 
     fn scores_body(scores: &[f32]) -> String {
         json!({"scores": scores, "input_tokens": 348}).to_string()
+    }
+
+    #[tokio::test]
+    async fn fake_scores_without_http() {
+        let api = RerankApi::fake(|query, doc| f32::from(u8::from(quote_contains(query, doc))));
+        let outcome = api
+            .rerank(
+                "rust lifetimes",
+                &["banana bread", "rust lifetimes explained"],
+            )
+            .await
+            .expect("fake rerank");
+        assert_eq!(
+            outcome.hits.iter().map(|hit| hit.index).collect::<Vec<_>>(),
+            vec![1, 0],
+            "matching document first"
+        );
+        assert_eq!(
+            outcome.input_tokens,
+            Some("banana bread".len() + "rust lifetimes explained".len()),
+            "fake bills document characters"
+        );
+    }
+
+    fn quote_contains(query: &str, doc: &str) -> bool {
+        query
+            .split_whitespace()
+            .any(|word| doc.split_whitespace().any(|candidate| candidate == word))
     }
 
     #[tokio::test]

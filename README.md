@@ -237,6 +237,8 @@ Notes:
   same input answers `HTTP 422` with the same number.
 - **the bill comes back** — `input_tokens` is what the provider charges (measured: a 129 600-char
   document → 24 157 tokens, `$0.00024`). That count, not a char estimate, is the cost signal.
+- `RerankApi::fake(|query, doc| score)` scores in-process, no HTTP — the same test seam as
+  `Reranker::fake`, so a caller can test its pipeline against the real client type.
 - **retries** cover 429/5xx/timeouts; other 4xx fail fast. One handle, one semaphore: clones share
   the concurrency cap, so pass one handle around.
 - Only the DeepInfra-native schema is supported (model in the path, `queries`/`scores`); the

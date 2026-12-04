@@ -211,11 +211,10 @@ impl ChatLlm {
         model: impl Into<String>,
         limits: ConcurrencyLimits,
     ) -> Self {
-        let client = reqwest::Client::builder()
-            .build()
-            .expect("default reqwest client builds");
         Self::with_transport(
-            Arc::new(HttpTransport { client }),
+            Arc::new(HttpTransport {
+                client: crate::retry::gateway_client(),
+            }),
             base_url.into(),
             api_key.into(),
             model.into(),

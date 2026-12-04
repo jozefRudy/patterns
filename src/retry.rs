@@ -6,6 +6,30 @@ use std::future::Future;
 use std::time::Duration;
 use tokio::time::timeout;
 
+/// Connect deadline for a gateway: TCP, proxy and the TLS handshake.
+///
+/// A stalled attempt is already bounded by `call_timeout`; this stops an
+/// unreachable host from spending that budget before the first byte.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Client for a bounded gateway; the request deadline stays with the caller.
+///
+/// # Panics
+/// On an invalid static client configuration.
+#[must_use]
+#[cfg(any(
+    feature = "llm",
+    feature = "embed_api",
+    feature = "rerank_api",
+    feature = "systemone"
+))]
+pub fn gateway_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .build()
+        .expect("static client config")
+}
+
 /// HTTP status + body, returned for both success and error so a [`RetryPolicy`]
 /// can classify transient failures.
 #[derive(Debug, Clone)]

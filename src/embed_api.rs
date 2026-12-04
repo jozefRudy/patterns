@@ -160,9 +160,6 @@ impl EmbeddingApi {
         model: impl Into<String>,
         limits: ConcurrencyLimits,
     ) -> Result<Self> {
-        let client = reqwest::Client::builder()
-            .build()
-            .context("build reqwest client")?;
         let config = ApiConfig {
             base_url: base_url.into(),
             api_key: api_key.into(),
@@ -175,7 +172,9 @@ impl EmbeddingApi {
             limits,
         };
         Ok(Self::with_transport(
-            Arc::new(HttpTransport { client }),
+            Arc::new(HttpTransport {
+                client: crate::retry::gateway_client(),
+            }),
             config,
         ))
     }

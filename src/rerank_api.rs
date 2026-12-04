@@ -150,11 +150,10 @@ impl RerankApi {
         model: impl Into<String>,
         limits: ConcurrencyLimits,
     ) -> Result<Self> {
-        let client = reqwest::Client::builder()
-            .build()
-            .context("build reqwest client")?;
         Ok(Self::with_transport(
-            Arc::new(HttpTransport { client }),
+            Arc::new(HttpTransport {
+                client: crate::retry::gateway_client(),
+            }),
             ApiConfig {
                 base_url: base_url.into(),
                 api_key: api_key.into(),

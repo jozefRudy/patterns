@@ -279,11 +279,10 @@ impl SharedSystemOne {
         model: String,
         limits: ConcurrencyLimits,
     ) -> Self {
-        let client = reqwest::Client::builder()
-            .build()
-            .expect("default reqwest client builds");
         Self::with_transport(
-            Arc::new(HttpTransport { client }),
+            Arc::new(HttpTransport {
+                client: crate::retry::gateway_client(),
+            }),
             base_url,
             api_key,
             model,
